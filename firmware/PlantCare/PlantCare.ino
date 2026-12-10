@@ -1,0 +1,64 @@
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+#include <Adafruit_BMP280.h>
+#include <BH1750.h>
+// Local display works with CLOUD_ENABLED=0. For cloud, copy secrets.example.h to secrets.h.
+#define CLOUD_ENABLED 0
+#if CLOUD_ENABLED
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
+#include <ArduinoJson.h>
+#include <time.h>
+#include "secrets.h"
+#endif
+Adafruit_SSD1306 display(128,64,&Wire,-1);
+Adafruit_BMP280 bmp;
+BH1750 lightMeter;
+bool oledOK,bmpOK,lightOK,calibrated=false;
+int dry=3000,wet=1300,low=30,high=85,raw=0,revision=1;
+float moisture=0,temp=NAN,pressure=NAN,lux=NAN;
+String specimen="jade-1",status="Starting";
+bool present(byte addr){Wire.beginTransmission(addr);return Wire.endTransmission()==0;}
+void setup(){
+ Serial.begin(115200); analogReadResolution(12); pinMode(34,INPUT); Wire.begin(21,22); Wire.setClock(100000);
+ byte oa=present(0x3C)?0x3C:0x3D; oledOK=present(oa)&&display.begin(SSD1306_SWITCHCAPVCC,oa,true,false);
+ bmpOK=bmp.begin(0x76)||bmp.begin(0x77); byte la=present(0x23)?0x23:0x5C; lightOK=present(la)&&lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE,la,&Wire);
+ Serial.printf("OLED: %s | BMP280: %s | BH1750: %s\n",oledOK?"OK":"NOT FOUND",bmpOK?"OK":"NOT FOUND",lightOK?"OK":"NOT FOUND");
+#if CLOUD_ENABLED
+ WiFi.mode(WIFI_STA);WiFi.setAutoReconnect(true);WiFi.begin(WIFI_SSID,WIFI_PASSWORD);configTime(0,0,"pool.ntp.org","time.nist.gov");
+#endif
+ delay(200);
+}
+void sample(){
+ long sum=0;for(int i=0;i<20;i++){sum+=analogRead(34);delay(5);} raw=sum/20;
+ moisture=constrain(100.0f*(dry-raw)/(dry-wet),0.0f,100.0f);
+ temp=bmpOK?bmp.readTemperature():NAN;pressure=bmpOK?bmp.readPressure()/100.0f:NAN;lux=lightOK?lightMeter.readLightLevel():NAN;if(lux<0)lux=NAN;
+ if(!isfinite(temp)||!isfinite(pressure)||!isfinite(lux)) status="Check sensors";
+ else if(moisture<low)status="Check water";else if(moisture>high)status="Too wet?";else if(temp>35)status="Too hot";else if(temp<10)status="Too cold";else if(lux<100)status="Low light now";else status="Within limits";
+ Serial.printf("Soil Raw: %d | Relative moisture: %.1f%% | Temp: %.2f C | Pressure: %.2f hPa | Light: %.2f lux | %s | %s\n",raw,moisture,temp,pressure,lux,status.c_str(),calibrated?"Calibrated":"Provisional");
+}
+void show(){
+ if(!oledOK)return;display.clearDisplay();display.setTextSize(1);display.setTextColor(SSD1306_WHITE);
+ if(millis()%10000<6000){bool blink=millis()%4000<180||status=="Low light now";display.fillRoundRect(24,blink?25:10,26,blink?5:28,blink?2:7,SSD1306_WHITE);display.fillRoundRect(78,blink?25:10,26,blink?5:28,blink?2:7,SSD1306_WHITE);bool happy=status=="Within limits";display.drawLine(51,happy?41:47,58,happy?47:41,SSD1306_WHITE);display.drawLine(58,happy?47:41,70,happy?47:41,SSD1306_WHITE);display.drawLine(70,happy?47:41,77,happy?41:47,SSD1306_WHITE);display.setCursor(0,55);display.print(status);if(!calibrated)display.print(" *");}
+ else{display.setCursor(0,0);display.println(calibrated?"PLANT MONITOR":"MOISTURE: PROVISIONAL");display.setCursor(0,15);display.printf("Moisture: %.1f%%",moisture);display.setCursor(0,27);display.printf("Temp: %.1f C",temp);display.setCursor(0,39);display.printf("Light: %.1f lx",lux);display.setCursor(0,51);display.printf("Pres: %.1f hPa",pressure);}display.display();
+}
+#if CLOUD_ENABLED
+void syncCloud(){
+ if(WiFi.status()!=WL_CONNECTED||time(nullptr)<1700000000)return;
+ WiFiClientSecure tls;tls.setCACert(SERVER_ROOT_CA);HTTPClient http;http.setConnectTimeout(1500);http.setTimeout(1500);
+ if(!http.begin(tls,String(API_BASE)+"/api/config"))return;http.addHeader("X-Device-Token",DEVICE_TOKEN);int code=http.GET();String body=code==200?http.getString():"";http.end();if(code!=200)return;
+ JsonDocument config;if(deserializeJson(config,body))return;
+ int d=config["dry"]|-1,w=config["wet"]|-1,l=config["low"]|-1,h=config["high"]|-1,r=config["revision"]|0;const char* id=config["specimen"]|"";
+ if(d<=w||d>4095||w<0||l<0||h>100||l>=h||r<1||!*id)return;
+ dry=d;wet=w;low=l;high=h;revision=r;specimen=id;calibrated=config["calibrated"]|false;
+ sample();JsonDocument doc;doc["specimen"]=specimen;doc["revision"]=revision;doc["soil_raw"]=raw;if(isfinite(temp))doc["temperature"]=temp;else doc["temperature"]=nullptr;if(isfinite(pressure))doc["pressure"]=pressure;else doc["pressure"]=nullptr;if(isfinite(lux))doc["lux"]=lux;else doc["lux"]=nullptr;
+ String payload;serializeJson(doc,payload);if(!http.begin(tls,String(API_BASE)+"/api/readings"))return;http.addHeader("Content-Type","application/json");http.addHeader("X-Device-Token",DEVICE_TOKEN);code=http.POST(payload);Serial.printf("Cloud HTTP: %d\n",code);http.end();
+}
+#endif
+void loop(){static unsigned long last=0;static bool first=true;if(first||millis()-last>=2000){first=false;last=millis();sample();}show();
+#if CLOUD_ENABLED
+ static unsigned long cloud=0;if(millis()-cloud>=10000){cloud=millis();syncCloud();}
+#endif
+ delay(100);}

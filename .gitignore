@@ -1,0 +1,9 @@
+.env
+.env.*
+!.env.example
+secrets.h
+*.db
+*.db-*
+.venv/
+__pycache__/
+*.pyc

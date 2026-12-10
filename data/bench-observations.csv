@@ -1,0 +1,4 @@
+test,soil_adc,relative_moisture_percent,temperature_c,pressure_hpa,light_lux,display_status,calibration
+initial,3324,0,22.60,1007.99,1.67,Water me!,provisional
+before_water,2698,17,22.73,1007.79,61.67,Water me!,provisional
+after_water,2440,32,22.43,1007.57,24.17,Need light!,provisional
