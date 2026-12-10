@@ -24,15 +24,17 @@ Open http://127.0.0.1:8000 and enter your dashboard token from the same shell (`
 Create a PostgreSQL database (Supabase is one option), and deploy the backend on a Python HTTPS host. Set `DATABASE_URL` to a valid PostgreSQL connection string with TLS (use provider's compatible connection endpoint), plus separate DEVICE_TOKEN and DASHBOARD_TOKEN as hosting secrets. Start with `uvicorn app:app --host 0.0.0.0 --port $PORT` (adapt PORT to host). Use one worker for this single-device MVP. Database tables are initialized automatically. Do not expose PostgreSQL credentials to browser or ESP32. On the ESP32 copy `secrets.example.h` to ignored `secrets.h`, configure Wi-Fi, HTTPS backend, device token and trusted root CA; enable CLOUD_ENABLED and install ArduinoJson v7. Compile and upload. Do not use insecure TLS bypass. The cloud config is fetched every 10 seconds, followed by real telemetry. Local sampling continues between network calls; blocking HTTP may delay screen updates. Latest values are overwritten, history stored every 5 minutes or on status/revision changes. New specimen IDs preserve historical identity. No offline buffering yet.
 
 ## Dashboard features
-Latest measurements, moisture history (latest 288 retained samples displayed), 5 species profiles, editable calibration and thresholds, watering log, stale indicator. Starter shared-token authentication for one device/user; replace with account/device-scoped auth before multi-user deployment. Config changes require network connectivity and do not survive ESP32 reboot offline. Pressure is informational. No exact watering amount or date prediction yet.
+Responsive dashboard with latest measurements, separate moisture/temperature/light/pressure charts, browser-session live readings (up to 720), stored history (latest 288 records), time filters, CSV export, 5 species profiles, editable calibration and thresholds, watering log, stale indicator, and sign-out. Browser-session readings are not additional permanent database records. Starter shared-token authentication for one device/user; replace with account/device-scoped auth before multi-user deployment. Config changes require network connectivity and do not survive ESP32 reboot offline. Pressure is informational. No exact watering amount or date prediction yet.
 
 ## Roadmap
 - [x] Earlier hardware bench test and observed variation
 - [x] Record provisional air/water reference measurements (3258 / 1086 ADC)
 - [ ] Validate soil-specific calibration and verify new sketch
-- [ ] Provision cloud DB and HTTPS backend; verify live ingestion
+- [x] Verify local FastAPI / Supabase ingestion via USB bridge (see data/cloud-dashboard-validation.csv)
+- [x] Commit redesigned dashboard; browser verification pending
+- [ ] Deploy HTTPS backend and verify direct ESP32 Wi-Fi ingestion
 - [ ] Test profile switching, watering log and reconnection
-- [ ] Add longer history filters, additional graphs, day/night light integration, secure multi-user auth and Telegram alerts
+- [ ] Add server-side extended history queries, day/night light integration, secure multi-user auth and Telegram alerts
 - [ ] Validate species-specific recommendations and drying-rate prediction; no unverified AI claims
 
 See `docs/hardware-and-testing.md` for wiring and demo steps.
