@@ -29,8 +29,8 @@ PROFILES = {
 class Config(BaseModel):
     specimen: str = Field(default='jade-1',pattern=r'^[a-zA-Z0-9_-]{1,40}$')
     plant: str = 'jade'
-    dry: int = Field(default=3000,ge=0,le=4095)
-    wet: int = Field(default=1300,ge=0,le=4095)
+    dry: int = Field(default=3258,ge=0,le=4095)
+    wet: int = Field(default=1086,ge=0,le=4095)
     calibrated: bool = False
     low: int = Field(default=20,ge=0,le=100)
     high: int = Field(default=85,ge=0,le=100)

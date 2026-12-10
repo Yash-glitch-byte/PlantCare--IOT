@@ -2,7 +2,7 @@
 A standalone ESP32 smart plant care prototype with OLED expressions, real environmental telemetry, configurable plant profiles and persistent cloud-ready history. Separate from PlantCare-AI research repository.
 
 ## Status
-Physical sensor response and OLED verified in today's earlier sketch; see `data/bench-observations.csv`. New bundled firmware and backend/dashboard are starter implementations, not verified on the physical ESP32 or deployed cloud. No credentials or private invoice/photos included.
+Physical sensor response and OLED verified in today's earlier sketch; see `data/bench-observations.csv` and `data/calibration-observations.csv`. The current default moisture index uses measured air/water references (3258 / 1086 ADC), not soil-specific calibration. New bundled firmware and backend/dashboard are starter implementations, not verified on the physical ESP32 or deployed cloud. No credentials or private invoice/photos included.
 
 ## Structure
 - `firmware/PlantCare/` — Arduino sketch, local mode by default, optional authenticated HTTPS cloud sync.
@@ -28,7 +28,8 @@ Latest measurements, moisture history (latest 288 retained samples displayed), 5
 
 ## Roadmap
 - [x] Earlier hardware bench test and observed variation
-- [ ] Calibrate actual soil and verify new sketch
+- [x] Record provisional air/water reference measurements (3258 / 1086 ADC)
+- [ ] Validate soil-specific calibration and verify new sketch
 - [ ] Provision cloud DB and HTTPS backend; verify live ingestion
 - [ ] Test profile switching, watering log and reconnection
 - [ ] Add longer history filters, additional graphs, day/night light integration, secure multi-user auth and Telegram alerts

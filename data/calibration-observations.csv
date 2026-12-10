@@ -1,0 +1,5 @@
+date,test_condition,soil_adc,old_display_percent,relative_index_new_percent,temperature_c,pressure_hpa,light_lux,old_display_status,reference_method
+2026-12-11,air,3258,0,0.0,22.24,1007.69,789.17,Water me!,air_water_provisional
+2026-12-11,water,1086,100,100.0,22.21,1007.61,23.33,Too wet!,air_water_provisional
+2026-12-11,jade_soil_1,2637,21,28.6,22.15,1007.47,1490.83,Water me!,air_water_provisional
+2026-12-11,jade_soil_2,2511,28,34.4,22.15,1007.50,1471.67,Water me!,air_water_provisional

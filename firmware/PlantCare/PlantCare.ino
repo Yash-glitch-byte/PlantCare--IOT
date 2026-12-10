@@ -17,7 +17,8 @@ Adafruit_SSD1306 display(128,64,&Wire,-1);
 Adafruit_BMP280 bmp;
 BH1750 lightMeter;
 bool oledOK,bmpOK,lightOK,calibrated=false;
-int dry=3000,wet=1300,low=30,high=85,raw=0,revision=1;
+// Measured air/water references, not soil-specific calibration.
+int dry=3258,wet=1086,low=30,high=85,raw=0,revision=1;
 float moisture=0,temp=NAN,pressure=NAN,lux=NAN;
 String specimen="jade-1",status="Starting";
 bool present(byte addr){Wire.beginTransmission(addr);return Wire.endTransmission()==0;}
