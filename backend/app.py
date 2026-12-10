@@ -1,9 +1,10 @@
 """Single-device starter. Set separate dashboard/device tokens before running."""
-import os, secrets, time, math
+import os, secrets, time, math, re
 from pathlib import Path
 from fastapi import FastAPI, Header, HTTPException, Depends
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
+from sqlalchemy.engine import make_url
 from sqlalchemy import create_engine, MetaData, Table, Column, String, Float, Integer, JSON, select, insert, update, desc
 
 DEVICE = os.environ.get('DEVICE_TOKEN','')
@@ -12,6 +13,16 @@ if min(len(DEVICE),len(ADMIN)) < 24 or DEVICE == ADMIN:
     raise RuntimeError('Set separate DEVICE_TOKEN and DASHBOARD_TOKEN (at least 24 characters each).')
 url = os.getenv('DATABASE_URL','sqlite:///./plantcare.db')
 if url.startswith('postgresql://'): url = url.replace('postgresql://','postgresql+psycopg://',1)
+# Allow an explicit project reference to resolve the literal Supabase URI template
+# without copying or printing the existing database password.
+url = make_url(url)
+if (url.get_backend_name() == 'postgresql'
+        and (url.host or '').endswith('.pooler.supabase.com')
+        and url.username == 'postgres.PROJECT_REF'):
+    project_ref = os.getenv('SUPABASE_PROJECT_REF', '')
+    if not re.fullmatch(r'[a-z0-9]{20}', project_ref):
+        raise RuntimeError('Replace PROJECT_REF in DATABASE_URL or set SUPABASE_PROJECT_REF.')
+    url = url.set(username='postgres.' + project_ref)
 engine = create_engine(url, pool_pre_ping=True)
 md = MetaData()
 settings = Table('settings',md,Column('id',Integer,primary_key=True),Column('value',JSON,nullable=False))
