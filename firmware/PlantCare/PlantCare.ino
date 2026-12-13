@@ -18,7 +18,7 @@ Adafruit_BMP280 bmp;
 BH1750 lightMeter;
 bool oledOK,bmpOK,lightOK,calibrated=false;
 // Measured air/water references, not soil-specific calibration.
-int dry=3258,wet=1086,low=30,high=85,raw=0,revision=1;
+int dry=3258,wet=1086,low=20,high=85,raw=0,revision=1;
 float moisture=0,temp=NAN,pressure=NAN,lux=NAN;
 String specimen="jade-1",status="Starting";
 bool present(byte addr){Wire.beginTransmission(addr);return Wire.endTransmission()==0;}
@@ -37,7 +37,7 @@ void sample(){
  moisture=constrain(100.0f*(dry-raw)/(dry-wet),0.0f,100.0f);
  temp=bmpOK?bmp.readTemperature():NAN;pressure=bmpOK?bmp.readPressure()/100.0f:NAN;lux=lightOK?lightMeter.readLightLevel():NAN;if(lux<0)lux=NAN;
  if(!isfinite(temp)||!isfinite(pressure)||!isfinite(lux)) status="Check sensors";
- else if(moisture<low)status="Check water";else if(moisture>high)status="Too wet?";else if(temp>35)status="Too hot";else if(temp<10)status="Too cold";else if(lux<100)status="Low light now";else status="Within limits";
+ else if(calibrated&&moisture<low)status="Check soil";else if(calibrated&&moisture>high)status="Check drainage";else if(temp>35)status="Too hot";else if(temp<10)status="Too cold";else if(lux<100)status="Low light now";else status=calibrated?"Within limits":"Calibration pending";
  Serial.printf("Soil Raw: %d | Relative moisture: %.1f%% | Temp: %.2f C | Pressure: %.2f hPa | Light: %.2f lux | %s | %s\n",raw,moisture,temp,pressure,lux,status.c_str(),calibrated?"Calibrated":"Provisional");
 }
 void show(){
@@ -47,15 +47,18 @@ void show(){
 }
 #if CLOUD_ENABLED
 void syncCloud(){
- if(WiFi.status()!=WL_CONNECTED||time(nullptr)<1700000000)return;
- WiFiClientSecure tls;tls.setCACert(SERVER_ROOT_CA);HTTPClient http;http.setConnectTimeout(1500);http.setTimeout(1500);
- if(!http.begin(tls,String(API_BASE)+"/api/config"))return;http.addHeader("X-Device-Token",DEVICE_TOKEN);int code=http.GET();String body=code==200?http.getString():"";http.end();if(code!=200)return;
- JsonDocument config;if(deserializeJson(config,body))return;
- int d=config["dry"]|-1,w=config["wet"]|-1,l=config["low"]|-1,h=config["high"]|-1,r=config["revision"]|0;const char* id=config["specimen"]|"";
+ if(WiFi.status()!=WL_CONNECTED){Serial.println("Cloud: Wi-Fi connecting");return;}
+ if(time(nullptr)<1700000000){Serial.println("Cloud: waiting for network time");return;}
+ WiFiClientSecure tls;tls.setCACert(SERVER_ROOT_CA);HTTPClient http;http.setConnectTimeout(5000);http.setTimeout(12000);
+ if(!http.begin(tls,String(API_BASE)+"/api/config"))return;http.addHeader("X-Device-Token",DEVICE_TOKEN);int code=http.GET();String body=code==200?http.getString():"";http.end();if(code!=200){Serial.printf("Cloud config HTTP: %d\n",code);return;}
+ JsonDocument config;if(deserializeJson(config,body)){Serial.println("Cloud: invalid configuration");return;}
+ int d=config["dry"]|-1,w=config["wet"]|-1,l=config["low"]|-1,h=config["high"]|-1,r=config["revision"]|0;const char* id=config["specimen"]|"";const char* plant=config["plant"]|"";
+ // Physical sensor remains installed in this specimen; never silently relabel data.
+ if(String(id)!="jade-1"||String(plant)!="jade"){Serial.println("Cloud: specimen mismatch, upload blocked");return;}
  if(d<=w||d>4095||w<0||l<0||h>100||l>=h||r<1||!*id)return;
  dry=d;wet=w;low=l;high=h;revision=r;specimen=id;calibrated=config["calibrated"]|false;
  sample();JsonDocument doc;doc["specimen"]=specimen;doc["revision"]=revision;doc["soil_raw"]=raw;if(isfinite(temp))doc["temperature"]=temp;else doc["temperature"]=nullptr;if(isfinite(pressure))doc["pressure"]=pressure;else doc["pressure"]=nullptr;if(isfinite(lux))doc["lux"]=lux;else doc["lux"]=nullptr;
- String payload;serializeJson(doc,payload);if(!http.begin(tls,String(API_BASE)+"/api/readings"))return;http.addHeader("Content-Type","application/json");http.addHeader("X-Device-Token",DEVICE_TOKEN);code=http.POST(payload);Serial.printf("Cloud HTTP: %d\n",code);http.end();
+ String payload;serializeJson(doc,payload);if(!http.begin(tls,String(API_BASE)+"/api/readings"))return;http.addHeader("Content-Type","application/json");http.addHeader("X-Device-Token",DEVICE_TOKEN);code=http.POST(payload);Serial.printf("Cloud HTTP: %d\n",code);if(code==200)Serial.println("Cloud: real sensor reading uploaded");http.end();
 }
 #endif
 void loop(){static unsigned long last=0;static bool first=true;if(first||millis()-last>=2000){first=false;last=millis();sample();}show();
