@@ -139,7 +139,7 @@ function playReaction(condition){
 function updateReaction(c,current,live){
  if(!live||!current||!finite(current.timestamp)||document.hidden){resetReaction(!live?"Awaiting fresh readings":"Dashboard not visible");return}
  const condition=classifyReaction(c,current);
- $("reactionState").textContent=condition==="Within limits"?"Happy — within configured limits":condition;
+ $("reactionState").textContent=condition==="Within limits"?"😊 Plant is happy":condition;
  const result=advanceReaction(reactionTrack,c.specimen+"|"+c.revision,current.timestamp,condition);
  reactionTrack=result.track;
  if(result.sound){try{playReaction(result.sound)}catch{$("soundNote").textContent="Audio unavailable. Toggle sound off and on to retry."}}
@@ -197,7 +197,7 @@ function render(){
  $("metrics").replaceChildren(...specs.map(s=>{const box=node("article","card stat"),i=node("div","metric-icon");i.append(icon(s.icon));const v=node("div","value",value(current?.[s.key],s));if(finite(current?.[s.key])&&s.unit)v.append(node("span","unit",s.unit));box.append(i,node("div","stat-label",s.label),v,node("small","",s.hint));return box}));
  $("waterCare").textContent=p.water;$("lightCare").textContent=p.light;
  $("flags").textContent=!current?"No current assessment.":!live?"Reading is stale. Check connection before making care decisions.":current.flags?.length?(current.flags.filter(f=>f!=="Calibration pending").join(" · ")||"Basic calibration active."):"Within the configured moisture and temperature thresholds; not a direct measure of plant health.";
- $("assessmentTag").textContent=!live?"No live assessment":current.flags?.filter(f=>f!=="Calibration pending").length?"Check conditions":"Within limits";
+ $("assessmentTag").textContent=!live?"No live assessment":current.flags?.filter(f=>f!=="Calibration pending").length?"Check conditions":classifyReaction(c,current)==="Within limits"?"😊 Plant is happy":"Check conditions";
  $("calibrationNote").textContent=c.calibrated?"Relative moisture index uses the configured soil reference values. Watering thresholds remain experimental.":"Basic calibration active — air/water relative moisture index. Reactions use experimental thresholds, not watering prescriptions. Optional soil-specific validation can be done later.";
  $("historyCount").textContent=history.length;$("revision").textContent=c.revision;$("dryRead").textContent=c.dry;$("wetRead").textContent=c.wet;
  $("lastWater").textContent=watering.length?date(watering[0].ts):"Not recorded";
