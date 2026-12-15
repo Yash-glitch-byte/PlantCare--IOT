@@ -1,12 +1,11 @@
-"""Temporary USB telemetry bridge for the tested multiline Arduino sketch.
-
-Keep the local backend running. Close Arduino Serial Monitor before use.
-Run from any directory: python serial_bridge.py [COM14]
-No credentials are sent anywhere except the local authenticated backend.
-This bridge does not change OLED thresholds or firmware configuration.
+"""USB telemetry bridge to Render (also supports --local legacy backend).
+Close Arduino Serial Monitor first. Run python serial_bridge.py COM14.
+Uses existing private setup_wifi.py credentials without printing them.
 """
 import json
 import math
+import os
+import ssl
 from pathlib import Path
 import re
 import subprocess
@@ -17,8 +16,14 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parent
 PY = ROOT / "backend" / ".venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
-BASE = "http://127.0.0.1:8000"
-PORT = sys.argv[1] if len(sys.argv) > 1 else "COM14"
+LOCAL = "--local" in sys.argv[1:]
+BASE = "http://127.0.0.1:8000" if LOCAL else "https://plantcare-iot.onrender.com"
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+OPENER = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+COMPACT = re.compile(r"^Soil Raw:\s*(\d+)\s*\|\s*Relative moisture:\s*[^|]+\|\s*Temp:\s*(\S+)\s+C\s*\|\s*Pressure:\s*(\S+)\s+hPa\s*\|\s*Light:\s*(\S+)\s+lux\s*\|")
+PORT = next((arg for arg in sys.argv[1:] if not arg.startswith("--")), "COM14")
 SPECIMEN = "jade-1"
 PATTERNS = {
     "soil_raw": re.compile(r"^Soil Raw:\s*(\d+)\s*$", re.I),
@@ -31,6 +36,18 @@ def parse(lines):
     """Yield a fresh complete measurement group; do not reuse old readings."""
     group = {}
     for line in lines:
+        match = COMPACT.match(line.strip())
+        if match:
+            group = {}
+            sample = {"soil_raw": int(match[1])}
+            for name, value in zip(("temperature", "pressure", "lux"), match.groups()[1:]):
+                try:
+                    number = float(value)
+                    sample[name] = number if math.isfinite(number) else None
+                except ValueError:
+                    sample[name] = None
+            yield sample
+            continue
         for name, pattern in PATTERNS.items():
             match = pattern.fullmatch(line.strip())
             if not match:
@@ -54,25 +71,38 @@ def api(path, token, body=None):
         data=json.dumps(body, allow_nan=False).encode() if body is not None else None,
         headers={"X-Device-Token": token, "Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(req, timeout=8) as response:
+    with OPENER.open(req, timeout=100 if not LOCAL else 8) as response:
         return json.load(response)
 
 def main():
     if not PY.exists():
         raise SystemExit("Run setup_local.py first.")
     if Path(sys.executable).resolve() != PY.resolve():
-        subprocess.check_call([str(PY), str(Path(__file__).resolve()), PORT])
+        subprocess.check_call([str(PY), str(Path(__file__).resolve()), PORT] + (["--local"] if LOCAL else []))
         return
     try:
         import serial
     except ImportError:
         subprocess.check_call([sys.executable, "-m", "pip", "install", "pyserial>=3.5,<4"])
         import serial
-    token = json.loads((ROOT / ".env.local.json").read_text(encoding="utf-8"))["device"]
+    try:
+        if LOCAL:
+            token = json.loads((ROOT / ".env.local.json").read_text(encoding="utf-8"))["device"]
+        else:
+            header = Path(os.getenv("LOCALAPPDATA") or Path.home()) / "PlantCareWiFi" / "PlantCare" / "secrets.h"
+            match = re.search(r'const char\* DEVICE_TOKEN\s*=\s*("(?:[^"\\]|\\.)*")\s*;', header.read_text(encoding="utf-8"))
+            if not match:
+                raise ValueError("Missing token")
+            token = json.loads(match[1])
+        if not isinstance(token, str) or len(token) < 24:
+            raise ValueError("Invalid token")
+    except (OSError, ValueError, KeyError):
+        raise SystemExit("Private device credentials missing or invalid. Do not share secrets.h.")
+    print("Checking " + ("local backend" if LOCAL else "Render cloud") + " configuration...", flush=True)
     try:
         cfg = api("/api/config", token)
     except (OSError, urllib.error.URLError):
-        raise SystemExit("Cannot connect to local backend. Keep setup_local.py running.")
+        raise SystemExit("Backend unavailable or authentication failed. Check internet and device credentials.")
     if cfg["specimen"] != SPECIMEN or cfg["plant"] != "jade":
         raise SystemExit("Select the physical Jade specimen jade-1 before using this bridge.")
     print(f"Reading real ESP32 telemetry from {PORT} at 115200 baud. Ctrl+C stops the bridge.", flush=True)
