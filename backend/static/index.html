@@ -97,7 +97,7 @@ function classifyReaction(c,r){
  if(r.temperature>35)return "Too hot";
  if(r.temperature<10)return "Too cold";
  if(r.lux<100)return "Low light now";
- return c.calibrated?"Within limits":"Calibration pending";
+ return "Within limits";
 }
 function advanceReaction(t,key,stamp,condition){
  // Initial/reconnected or reconfigured readings establish a silent baseline.
@@ -139,7 +139,7 @@ function playReaction(condition){
 function updateReaction(c,current,live){
  if(!live||!current||!finite(current.timestamp)||document.hidden){resetReaction(!live?"Awaiting fresh readings":"Dashboard not visible");return}
  const condition=classifyReaction(c,current);
- $("reactionState").textContent=condition;
+ $("reactionState").textContent=condition==="Within limits"&&!c.calibrated?"Happy — light and temperature OK; moisture provisional":condition;
  const result=advanceReaction(reactionTrack,c.specimen+"|"+c.revision,current.timestamp,condition);
  reactionTrack=result.track;
  if(result.sound){try{playReaction(result.sound)}catch{$("soundNote").textContent="Audio unavailable. Toggle sound off and on to retry."}}
@@ -198,7 +198,7 @@ function render(){
  $("waterCare").textContent=p.water;$("lightCare").textContent=p.light;
  $("flags").textContent=!current?"No current assessment.":!live?"Reading is stale. Check connection before making care decisions.":current.flags?.length?current.flags.join(" · "):"Within the configured moisture and temperature thresholds; not a direct measure of plant health.";
  $("assessmentTag").textContent=!live?"No live assessment":!c.calibrated?"Provisional":current.flags?.length?"Check conditions":"Within limits";
- $("calibrationNote").textContent=c.calibrated?"Relative moisture index uses the configured soil reference values. Watering thresholds remain experimental.":"Air/water reference calibration is provisional. Do not water solely based on the moisture percentage; check the soil and drainage.";
+ $("calibrationNote").textContent=c.calibrated?"Relative moisture index uses the configured soil reference values. Watering thresholds remain experimental.":"Calibration pending: air/water references are provisional. Happy reactions reflect light and temperature only until soil calibration is validated. Do not water solely based on the moisture percentage; check the soil and drainage.";
  $("historyCount").textContent=history.length;$("revision").textContent=c.revision;$("dryRead").textContent=c.dry;$("wetRead").textContent=c.wet;
  $("lastWater").textContent=watering.length?date(watering[0].ts):"Not recorded";
  $("logs").replaceChildren(...(watering.length?watering.map(r=>{const e=node("div","log-row");e.append(node("strong","",r.note||"Watering recorded"),node("small","",date(r.ts)));return e}):[node("p","form-note","No watering events yet.")]));
