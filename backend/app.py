@@ -1,7 +1,8 @@
 """Single-device starter. Set separate dashboard/device tokens before running."""
 import os, secrets, time, math, re
 from pathlib import Path
-from fastapi import FastAPI, Header, HTTPException, Depends
+from fastapi import FastAPI, Header, HTTPException, Depends, BackgroundTasks
+import telegram_alerts as telegram
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.engine import make_url
@@ -68,13 +69,16 @@ def auth_admin(x_dashboard_token: str=Header(default='')):
     if not secrets.compare_digest(x_dashboard_token,ADMIN): raise HTTPException(401,'Invalid dashboard token')
 def config(c): return Config.model_validate(c.execute(select(settings.c.value).where(settings.c.id==1)).scalar_one())
 @app.get('/')
-def home(): return FileResponse(Path(__file__).parent/'static/index.html')
+def home(): return FileResponse(Path(__file__).parent/'static/index.html', headers={'Cache-Control':'no-store'})
 @app.get('/api/config',dependencies=[Depends(auth_device)])
 def get_config():
     with engine.connect() as c: return config(c)
 @app.post('/api/readings',dependencies=[Depends(auth_device)])
-def post_reading(r:Reading):
+def post_reading(r:Reading, background_tasks:BackgroundTasks):
     with engine.begin() as c:
+        if telegram.ENABLED:
+            # Serialize alert decisions using the existing private configuration row.
+            c.execute(select(settings.c.id).where(settings.c.id==1).with_for_update()).scalar_one()
         cfg=config(c)
         if r.specimen!=cfg.specimen or r.revision!=cfg.revision: raise HTTPException(409,'Refresh configuration')
         m=max(0,min(100,100*(cfg.dry-r.soil_raw)/(cfg.dry-cfg.wet)))
@@ -91,6 +95,13 @@ def post_reading(r:Reading):
         last=c.execute(select(history.c.value).where(history.c.specimen==cfg.specimen).order_by(desc(history.c.ts)).limit(1)).scalar_one_or_none()
         if last is None or v['timestamp']-last['timestamp']>=300 or v['flags']!=last['flags'] or v['revision']!=last['revision']:
             c.execute(insert(history).values(specimen=cfg.specimen,ts=v['timestamp'],value=v))
+        if telegram.ENABLED:
+            old=c.execute(select(settings.c.value).where(settings.c.id==2)).scalar_one_or_none()
+            condition=telegram.alert_condition(cfg,v)
+            alert_state,due=telegram.advance_alert(old, cfg.specimen+'|'+str(cfg.revision), condition,v['timestamp'])
+            if old is None: c.execute(insert(settings).values(id=2,value=alert_state))
+            else: c.execute(update(settings).where(settings.c.id==2).values(value=alert_state))
+            if due: background_tasks.add_task(telegram.send_message,telegram.alert_text(cfg,v,condition))
     return {'ok':True}
 @app.get('/api/dashboard',dependencies=[Depends(auth_admin)])
 def dashboard():
@@ -99,7 +110,7 @@ def dashboard():
         v=c.execute(select(latest.c.value).where(latest.c.specimen==cfg.specimen)).scalar_one_or_none()
         rows=c.execute(select(history.c.value).where(history.c.specimen==cfg.specimen).order_by(desc(history.c.ts)).limit(288)).scalars().all()
         logs=c.execute(select(watering.c.ts,watering.c.note).where(watering.c.specimen==cfg.specimen).order_by(desc(watering.c.ts)).limit(30)).mappings().all()
-    return {'config':cfg,'profiles':PROFILES,'latest':v,'history':list(reversed(rows)),'watering':[dict(x) for x in logs]}
+    return {'config':cfg,'profiles':PROFILES,'latest':v,'history':list(reversed(rows)),'watering':[dict(x) for x in logs],'telegram':{'configured':telegram.ENABLED}}
 @app.put('/api/dashboard/config',dependencies=[Depends(auth_admin)])
 def set_config(v:Config):
     with engine.begin() as c:
@@ -114,4 +125,20 @@ def set_config(v:Config):
 @app.post('/api/dashboard/watering',dependencies=[Depends(auth_admin)])
 def log_water(v:Water):
     with engine.begin() as c: c.execute(insert(watering).values(specimen=config(c).specimen,ts=time.time(),note=v.note))
+    return {'ok':True}
+
+@app.post('/api/dashboard/telegram/test',dependencies=[Depends(auth_admin)])
+def test_telegram():
+    if not telegram.ENABLED: raise HTTPException(503,'Telegram is not configured on Render.')
+    now=time.time()
+    with engine.begin() as c:
+        c.execute(select(settings.c.id).where(settings.c.id==1).with_for_update()).scalar_one()
+        old=c.execute(select(settings.c.value).where(settings.c.id==2)).scalar_one_or_none()
+        v=dict(old or {})
+        if now-v.get('test_attempt',0)<60: raise HTTPException(429,'Wait 60 seconds between test messages.')
+        v['test_attempt']=now
+        if old is None: c.execute(insert(settings).values(id=2,value=v))
+        else: c.execute(update(settings).where(settings.c.id==2).values(value=v))
+    if not telegram.send_message('PlantCare test — phone notifications are connected.'):
+        raise HTTPException(502,'Telegram rejected the test or could not be reached. Check the bot and chat settings.')
     return {'ok':True}
