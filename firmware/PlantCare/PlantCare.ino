@@ -63,7 +63,7 @@ void wifiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
 
 bool present(byte addr){Wire.beginTransmission(addr);return Wire.endTransmission()==0;}
 void setup(){
- Serial.begin(115200); Serial.println("PlantCare basic calibration + USB config v1"); analogReadResolution(12); pinMode(34,INPUT); Wire.begin(21,22); Wire.setClock(100000);
+ Serial.begin(115200); Serial.println("PlantCare basic calibration + USB config v2"); analogReadResolution(12); pinMode(34,INPUT); Wire.begin(21,22); Wire.setClock(100000);
  byte oa=present(0x3C)?0x3C:0x3D; oledOK=present(oa)&&display.begin(SSD1306_SWITCHCAPVCC,oa,true,false);
  bmpOK=bmp.begin(0x76)||bmp.begin(0x77); byte la=present(0x23)?0x23:0x5C; lightOK=present(la)&&lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE,la,&Wire);
  Serial.printf("OLED: %s | BMP280: %s | BH1750: %s\n",oledOK?"OK":"NOT FOUND",bmpOK?"OK":"NOT FOUND",lightOK?"OK":"NOT FOUND");
@@ -95,12 +95,12 @@ void sample(){
  moisture=constrain(100.0f*(dry-raw)/(dry-wet),0.0f,100.0f);
  temp=bmpOK?bmp.readTemperature():NAN;pressure=bmpOK?bmp.readPressure()/100.0f:NAN;lux=lightOK?lightMeter.readLightLevel():NAN;if(lux<0)lux=NAN;
  if(!isfinite(temp)||!isfinite(pressure)||!isfinite(lux)) status="Check sensors";
- else if(moisture<low)status="Check soil";else if(moisture>high)status="Check drainage";else if(temp>35)status="Too hot";else if(temp<10)status="Too cold";else if(lux<100)status="Low light now";else status="Within limits";
+ else if(moisture<low)status="Check soil";else if(moisture>high)status="Check drainage";else if(temp>35)status="Too hot";else if(temp<10)status="Too cold";else if(lux<100)status="Low light now";else status="Plant is happy";
  Serial.printf("Soil Raw: %d | Relative moisture: %.1f%% | Temp: %.2f C | Pressure: %.2f hPa | Light: %.2f lux | %s | %s\n",raw,moisture,temp,pressure,lux,status.c_str(),calibrated?"Soil validated":"Basic calibration");
 }
 void show(){
  if(!oledOK)return;display.clearDisplay();display.setTextSize(1);display.setTextColor(SSD1306_WHITE);
- if(millis()%10000<6000){bool blink=millis()%4000<180||status=="Low light now";display.fillRoundRect(24,blink?25:10,26,blink?5:28,blink?2:7,SSD1306_WHITE);display.fillRoundRect(78,blink?25:10,26,blink?5:28,blink?2:7,SSD1306_WHITE);bool happy=status=="Within limits"||status=="Light/temp OK";display.drawLine(51,happy?41:47,58,happy?47:41,SSD1306_WHITE);display.drawLine(58,happy?47:41,70,happy?47:41,SSD1306_WHITE);display.drawLine(70,happy?47:41,77,happy?41:47,SSD1306_WHITE);display.setCursor(0,55);display.print(status);if(!calibrated)display.print(" *");}
+ if(millis()%10000<6000){bool blink=millis()%4000<180||status=="Low light now";display.fillRoundRect(24,blink?25:10,26,blink?5:28,blink?2:7,SSD1306_WHITE);display.fillRoundRect(78,blink?25:10,26,blink?5:28,blink?2:7,SSD1306_WHITE);bool happy=status=="Plant is happy";display.drawLine(51,happy?41:47,58,happy?47:41,SSD1306_WHITE);display.drawLine(58,happy?47:41,70,happy?47:41,SSD1306_WHITE);display.drawLine(70,happy?47:41,77,happy?41:47,SSD1306_WHITE);display.setCursor(0,55);display.print(status);if(!calibrated)display.print(" *");}
  else{display.setCursor(0,0);display.println(calibrated?"PLANT MONITOR":"BASIC MOISTURE INDEX");display.setCursor(0,15);display.printf("Moisture: %.1f%%",moisture);display.setCursor(0,27);display.printf("Temp: %.1f C",temp);display.setCursor(0,39);display.printf("Light: %.1f lx",lux);display.setCursor(0,51);display.printf("Pres: %.1f hPa",pressure);}display.display();
 }
 #if CLOUD_ENABLED
