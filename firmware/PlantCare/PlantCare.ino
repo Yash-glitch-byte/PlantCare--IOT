@@ -56,8 +56,11 @@ void setup(){
  Serial.println("Wi-Fi: scanning for configured network...");
  int networks=WiFi.scanNetworks(false,true);
  bool found=false;
+ Serial.printf("Configured SSID: [%s], bytes=%u\n", WIFI_SSID,(unsigned)strlen(WIFI_SSID));
  for(int i=0;i<networks;i++){
-  if(WiFi.SSID(i)==WIFI_SSID){
+  String scanned=WiFi.SSID(i);
+  Serial.printf("Network %d: [%s] bytes=%u channel=%d RSSI=%d dBm security=%d\n", i+1,scanned.c_str(),(unsigned)scanned.length(),(int)WiFi.channel(i),(int)WiFi.RSSI(i),(int)WiFi.encryptionType(i));
+  if(scanned==WIFI_SSID){
    found=true;
    Serial.printf("Target network found: channel=%d RSSI=%d dBm security=%d\n", (int)WiFi.channel(i),(int)WiFi.RSSI(i),(int)WiFi.encryptionType(i));
   }
