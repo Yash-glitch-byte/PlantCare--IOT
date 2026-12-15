@@ -79,9 +79,8 @@ def post_reading(r:Reading):
         if r.specimen!=cfg.specimen or r.revision!=cfg.revision: raise HTTPException(409,'Refresh configuration')
         m=max(0,min(100,100*(cfg.dry-r.soil_raw)/(cfg.dry-cfg.wet)))
         flags=[]
-        if not cfg.calibrated: flags.append('Calibration pending')
-        elif m<cfg.low: flags.append('Check whether soil needs water')
-        elif m>cfg.high: flags.append('Check drainage / excess moisture')
+        if m<cfg.low: flags.append('Check whether soil needs water' if cfg.calibrated else 'Low relative moisture (demo threshold)')
+        elif m>cfg.high: flags.append('Check drainage / excess moisture' if cfg.calibrated else 'High relative moisture (demo threshold)')
         if r.temperature is None or r.pressure is None or r.lux is None: flags.append('Digital sensor unavailable')
         if r.temperature is not None and r.temperature>35: flags.append('High temperature (demo threshold)')
         if r.temperature is not None and r.temperature<10: flags.append('Low temperature (demo threshold)')
