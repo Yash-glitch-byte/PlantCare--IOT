@@ -21,6 +21,22 @@ bool oledOK,bmpOK,lightOK,calibrated=false;
 int dry=3258,wet=1086,low=20,high=85,raw=0,revision=1;
 float moisture=0,temp=NAN,pressure=NAN,lux=NAN;
 String specimen="jade-1",status="Starting";
+// Explicit declarations prevent Arduino sketch auto-prototype inference errors.
+void setup();
+void loop();
+bool present(byte addr);
+void sample();
+void show();
+#if CLOUD_ENABLED
+void syncCloud();
+#endif
+
+unsigned long lastSample=0;
+bool firstSample=true;
+#if CLOUD_ENABLED
+unsigned long lastCloud=0;
+#endif
+
 bool present(byte addr){Wire.beginTransmission(addr);return Wire.endTransmission()==0;}
 void setup(){
  Serial.begin(115200); analogReadResolution(12); pinMode(34,INPUT); Wire.begin(21,22); Wire.setClock(100000);
@@ -61,8 +77,18 @@ void syncCloud(){
  String payload;serializeJson(doc,payload);if(!http.begin(tls,String(API_BASE)+"/api/readings"))return;http.addHeader("Content-Type","application/json");http.addHeader("X-Device-Token",DEVICE_TOKEN);code=http.POST(payload);Serial.printf("Cloud HTTP: %d\n",code);if(code==200)Serial.println("Cloud: real sensor reading uploaded");http.end();
 }
 #endif
-void loop(){static unsigned long last=0;static bool first=true;if(first||millis()-last>=2000){first=false;last=millis();sample();}show();
+void loop() {
+ if(firstSample || millis()-lastSample>=2000) {
+  firstSample=false;
+  lastSample=millis();
+  sample();
+ }
+ show();
 #if CLOUD_ENABLED
- static unsigned long cloud=0;if(millis()-cloud>=10000){cloud=millis();syncCloud();}
+ if(millis()-lastCloud>=10000) {
+  lastCloud=millis();
+  syncCloud();
+ }
 #endif
- delay(100);}
+ delay(100);
+}
