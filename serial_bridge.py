@@ -74,6 +74,13 @@ def api(path, token, body=None):
     with OPENER.open(req, timeout=100 if not LOCAL else 8) as response:
         return json.load(response)
 
+def config_command(cfg):
+    values = [cfg[k] for k in ("dry", "wet", "low", "high", "revision")]
+    d,w,l,h,r = values
+    if not all(type(x) is int for x in values) or not (0 <= w < d <= 4095 and 0 <= l < h <= 100 and r >= 1):
+        raise ValueError("Invalid configuration")
+    return ("PCFG " + " ".join(map(str, values + [int(bool(cfg["calibrated"]))])) + "\n").encode("ascii")
+
 def main():
     if not PY.exists():
         raise SystemExit("Run setup_local.py first.")
@@ -110,7 +117,17 @@ def main():
         with serial.Serial(PORT, 115200, timeout=1) as port:
             port.reset_input_buffer()
             last = -float("inf")
-            for sample in parse(iter(lambda: port.readline().decode("utf-8", errors="replace"), None)):
+            acknowledged = None
+            def read_line():
+                nonlocal acknowledged
+                line = port.readline().decode("utf-8", errors="replace")
+                if line.startswith("PCFG OK "):
+                    acknowledged = line.strip()[8:]
+                    print("OLED configuration acknowledged: " + acknowledged, flush=True)
+                elif line.startswith("PlantCare basic calibration"):
+                    acknowledged = None
+                return line
+            for sample in parse(iter(read_line, None)):
                 if time.monotonic() - last < 10:
                     continue
                 last = time.monotonic()
@@ -119,6 +136,10 @@ def main():
                     if cfg["specimen"] != SPECIMEN or cfg["plant"] != "jade":
                         print("Uploads paused: dashboard is not assigned to physical Jade jade-1.", flush=True)
                         continue
+                    command = config_command(cfg)
+                    if acknowledged != command.decode("ascii").strip()[5:]:
+                        port.write(command)
+                        port.flush()
                     api("/api/readings", token, dict(sample, specimen=SPECIMEN, revision=cfg["revision"]))
                     print("Uploaded real reading: " + json.dumps(sample), flush=True)
                 except urllib.error.HTTPError as exc:
