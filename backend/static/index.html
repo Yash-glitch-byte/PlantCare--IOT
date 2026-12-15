@@ -43,7 +43,7 @@ html[data-theme="dark"] .chart svg circle{filter:brightness(1.35)}
 <section id="overview" class="hero"><div><div class="eyebrow">Active plant · <span id="specimenLabel"></span></div><h1 id="plantName" style="margin-top:7px">Plant</h1><p class="muted" id="lastSeen">Awaiting readings</p><p id="heroCare"></p></div><svg class="hero-art" viewBox="0 0 120 120" fill="none" aria-hidden="true"><circle cx="60" cy="60" r="58" stroke="#83b69a" stroke-opacity=".5"/><path d="M60 84V37M60 63C32 62 25 45 30 29c23 1 35 12 30 34ZM60 49C59 30 76 17 94 18c3 20-10 32-34 31ZM60 80C43 80 32 70 32 58c15-2 26 7 28 22Z" stroke="#c9e8d1" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path d="M39 88h42l-6 22H45Z" fill="#88b89c"/></svg></section>
 <div id="metrics" class="stats" aria-label="Latest sensor readings"></div>
 <div class="split">
-<section class="card"><div class="section-head"><h2>Care assessment</h2><span id="assessmentTag" class="status">Awaiting data</span></div><div class="care-item"><div class="eyebrow">Watering guidance</div><p id="waterCare"></p></div><div class="care-item"><div class="eyebrow">Light preference</div><p id="lightCare"></p></div><div class="care-item"><div class="eyebrow">Current conditions</div><p id="flags"></p></div><p id="calibrationNote" class="callout"></p></section>
+<section class="card"><div class="section-head"><h2>Care assessment</h2><span id="assessmentTag" class="status">Awaiting data</span></div><div class="care-item"><div class="eyebrow">Watering guidance</div><p id="waterCare"></p></div><div class="care-item"><div class="eyebrow">Light preference</div><p id="lightCare"></p></div><div class="care-item"><div class="eyebrow">Current conditions</div><p id="flags"></p></div><p id="calibrationNote" class="callout"></p><div id="reactionAudio" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)"><div class="eyebrow">Plant reaction sound</div><p id="reactionState" class="muted" style="margin:5px 0" aria-live="polite">Awaiting live readings</p><div class="actions"><button type="button" id="soundToggle" class="secondary" aria-pressed="false">Sound: Off</button><button type="button" id="soundTest" class="secondary" disabled>Test sound</button></div><label style="margin-top:12px;max-width:240px">Volume <span id="soundLevel" class="muted">30%</span><input id="soundVolume" type="range" min="0" max="100" value="30" aria-label="Reaction sound volume" style="padding:0"></label><p id="soundNote" class="form-note" role="status">Enable sound to hear changes through this phone or computer. Only fresh, confirmed condition changes play a tone; no audio for repeated readings.</p></div></section>
 <section class="card"><div class="section-head"><h2>Monitoring details</h2></div><div class="mini-grid"><div class="mini"><small>History samples</small><strong id="historyCount">0</strong></div><div class="mini"><small>Configuration revision</small><strong id="revision">—</strong></div><div class="mini"><small>Air / dry ADC</small><strong id="dryRead">—</strong></div><div class="mini"><small>Water / wet ADC</small><strong id="wetRead">—</strong></div></div><p class="form-note">Live dashboard refresh: every 10 seconds. Persistent samples: every 5 minutes or on configuration / flag changes. Current connection may use the USB bridge or network firmware; the API does not distinguish them.</p></section>
 </div>
 <section id="history" class="card history"><div class="section-head"><div><div class="eyebrow">Measurements over time</div><h2>Sensor history</h2></div><div class="filters"><select id="source" aria-label="History source"><option value="live">Live session</option><option value="stored">Stored history</option></select><select id="range" aria-label="Time range"><option value="3600">Last hour</option><option value="86400">Last 24 hours</option><option value="604800">Last 7 days</option><option value="all">All loaded</option></select><button class="secondary" id="export">Export CSV</button></div></div><div id="charts" class="charts"></div><p id="historyNote" class="history-caption"></p></section>
@@ -73,6 +73,113 @@ async function api(path,method="GET",body){
  return response.json()
 }
 const finite=v=>typeof v==="number"&&Number.isFinite(v);
+
+/* Optional browser-only reaction audio. The sensor, database and API remain unchanged. */
+const reactionTones={
+ "Within limits":[[523,.12],[659,.12],[784,.18]],
+ "Check soil":[[440,.16],[330,.20]],
+ "Check drainage":[[520,.11],[520,.16]],
+ "Too hot":[[660,.12],[440,.12],[660,.17]],
+ "Too cold":[[392,.14],[294,.18]],
+ "Low light now":[[392,.16],[330,.22]],
+ "Check sensors":[[330,.11],[330,.11],[330,.16]],
+ "Calibration pending":[[440,.12],[494,.16]]
+};
+let reactionTrack={key:"",stamp:null,stable:null,candidate:null,count:0};
+let reactionAudio=null,reactionGain=null,reactionEnabled=false,reactionOpening=false;
+const reactionNodes=new Set();
+function classifyReaction(c,r){
+ // Match the Wi-Fi sketch's status priority; moisture alerts require validated calibration.
+ if(![r.temperature,r.pressure,r.lux].every(finite))return "Check sensors";
+ const m=finite(r.soil_raw)&&c.dry>c.wet?Math.max(0,Math.min(100,100*(c.dry-r.soil_raw)/(c.dry-c.wet))):r.moisture;
+ if(c.calibrated&&finite(m)&&m<c.low)return "Check soil";
+ if(c.calibrated&&finite(m)&&m>c.high)return "Check drainage";
+ if(r.temperature>35)return "Too hot";
+ if(r.temperature<10)return "Too cold";
+ if(r.lux<100)return "Low light now";
+ return c.calibrated?"Within limits":"Calibration pending";
+}
+function advanceReaction(t,key,stamp,condition){
+ // Initial/reconnected or reconfigured readings establish a silent baseline.
+ if(t.key!==key||t.stable===null)return {track:{key,stamp,stable:condition,candidate:null,count:0},sound:null};
+ if(stamp<=t.stamp)return {track:t,sound:null};
+ if(condition===t.stable)return {track:{...t,stamp,candidate:null,count:0},sound:null};
+ const count=t.candidate===condition?t.count+1:1;
+ if(count<2)return {track:{...t,stamp,candidate:condition,count},sound:null};
+ return {track:{key,stamp,stable:condition,candidate:null,count:0},sound:condition};
+}
+function silenceReaction(){
+ for(const o of reactionNodes){try{o.stop()}catch{}}
+ reactionNodes.clear();
+}
+function resetReaction(label="Awaiting live readings"){
+ reactionTrack={key:"",stamp:null,stable:null,candidate:null,count:0};
+ silenceReaction();$("reactionState").textContent=label;
+}
+function setReactionVolume(){
+ const volume=Number($("soundVolume").value)/100;
+ $("soundLevel").textContent=Math.round(volume*100)+"%";
+ if(reactionGain&&reactionAudio)reactionGain.gain.setTargetAtTime(volume*.12,reactionAudio.currentTime,.015);
+}
+function playReaction(condition){
+ if(!reactionEnabled||!reactionAudio||reactionAudio.state!=="running"||document.hidden)return;
+ const notes=reactionTones[condition];if(!notes)return;
+ silenceReaction();
+ let at=reactionAudio.currentTime+.025;
+ for(const [hz,duration] of notes){
+  const osc=reactionAudio.createOscillator(),env=reactionAudio.createGain();
+  osc.type="sine";osc.frequency.value=hz;env.gain.setValueAtTime(0,at);
+  env.gain.linearRampToValueAtTime(.85,at+.015);
+  env.gain.linearRampToValueAtTime(0,at+duration);
+  osc.connect(env);env.connect(reactionGain);reactionNodes.add(osc);
+  osc.onended=()=>{reactionNodes.delete(osc);osc.disconnect();env.disconnect()};
+  osc.start(at);osc.stop(at+duration+.005);at+=duration+.055;
+ }
+}
+function updateReaction(c,current,live){
+ if(!live||!current||!finite(current.timestamp)||document.hidden){resetReaction(!live?"Awaiting fresh readings":"Dashboard not visible");return}
+ const condition=classifyReaction(c,current);
+ $("reactionState").textContent=condition;
+ const result=advanceReaction(reactionTrack,c.specimen+"|"+c.revision,current.timestamp,condition);
+ reactionTrack=result.track;
+ if(result.sound){try{playReaction(result.sound)}catch{$("soundNote").textContent="Audio unavailable. Toggle sound off and on to retry."}}
+}
+function renderSoundControl(){
+ $("soundToggle").textContent=reactionEnabled?"Sound: On":"Sound: Off";
+ $("soundToggle").setAttribute("aria-pressed",String(reactionEnabled));
+ $("soundTest").disabled=!reactionEnabled;
+}
+function disableReactionSound(){
+ reactionEnabled=false;silenceReaction();renderSoundControl();
+ $("soundNote").textContent="Sound is off. Enable it to hear confirmed condition changes on this device.";
+}
+$("soundVolume").addEventListener("input",setReactionVolume);
+$("soundToggle").addEventListener("click",async()=>{
+ if(reactionOpening)return;
+ if(reactionEnabled){disableReactionSound();return}
+ const Audio=window.AudioContext||window.webkitAudioContext;
+ if(!Audio){$("soundNote").textContent="This browser does not support Web Audio.";return}
+ reactionOpening=true;$("soundToggle").disabled=true;const g=generation;
+ try{
+  if(!reactionAudio||reactionAudio.state==="closed"){
+   reactionAudio=new Audio();reactionGain=reactionAudio.createGain();
+   reactionGain.connect(reactionAudio.destination);setReactionVolume();
+  }
+  await reactionAudio.resume();
+  if(g!==generation||!token||$("panel").hidden)return;
+  if(reactionAudio.state!=="running")throw Error("Audio is not running");
+  reactionEnabled=true;renderSoundControl();
+  $("soundNote").textContent="Sound enabled. Two fresh readings confirm a changed condition. Sounds use this device's speakers while the dashboard is visible.";
+ }catch{disableReactionSound();$("soundNote").textContent="Sound could not start. Check browser audio permissions and try again."}
+ finally{reactionOpening=false;$("soundToggle").disabled=false}
+});
+$("soundTest").addEventListener("click",async()=>{
+ if(!reactionEnabled||!reactionAudio)return;
+ try{if(reactionAudio.state!=="running")await reactionAudio.resume();if(reactionEnabled)playReaction("Within limits")}
+ catch{$("soundNote").textContent="Test sound unavailable. Check audio permissions."}
+});
+document.addEventListener("visibilitychange",()=>{resetReaction(document.hidden?"Dashboard not visible":"Awaiting fresh readings")});
+
 const date=v=>new Date(v*1000).toLocaleString();
 function value(v,s){return finite(v)?v.toFixed(s.digits):"—"}
 function icon(path){const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("fill","none");svg.setAttribute("stroke","currentColor");svg.setAttribute("stroke-width","1.7");svg.setAttribute("stroke-linecap","round");svg.setAttribute("stroke-linejoin","round");svg.setAttribute("aria-hidden","true");const p=document.createElementNS(svg.namespaceURI,"path");p.setAttribute("d",path);svg.append(p);return svg}
@@ -97,7 +204,7 @@ function render(){
  $("logs").replaceChildren(...(watering.length?watering.map(r=>{const e=node("div","log-row");e.append(node("strong","",r.note||"Watering recorded"),node("small","",date(r.ts)));return e}):[node("p","form-note","No watering events yet.")]));
  if(sessionSpecimen!==c.specimen){session=[];sessionSpecimen=c.specimen}
  if(current&&live&&!session.some(r=>r.timestamp===current.timestamp&&r.revision===current.revision)){session.push(current);session=session.slice(-720)}
- if(!editing)populateConfig();drawCharts();
+ if(!editing)populateConfig();drawCharts();updateReaction(c,current,live);
 }
 function selectedRows(){const source=$("source").value,range=$("range").value;const rows=source==="live"?session:state?.history||[];return rows.filter(r=>finite(r.timestamp)&&(range==="all"||r.timestamp>=Date.now()/1000-Number(range))).sort((a,b)=>a.timestamp-b.timestamp)}
 function chart(s,rows){
@@ -123,10 +230,10 @@ function chart(s,rows){
 function drawCharts(){if(!state)return;const rows=selectedRows();$("charts").replaceChildren(...specs.filter(s=>s.key!=="soil_raw").map(s=>chart(s,rows)));$("historyNote").textContent=rows.length+" observations · "+($("source").value==="live"?"Real readings collected while this dashboard is open (up to 720); not all are permanently saved.":"Up to 288 latest permanent samples returned by the backend; historical range is limited to those loaded.")+" Lines break across calibration revisions and long gaps."}
 async function refresh(){
  if(busy||!token)return;busy=true;const g=generation;
- try{const data=await api("/api/dashboard");if(g!==generation)return;state=data;showError("");render()}catch(e){if(g===generation){setStatus("Connection error","stale");showError(e.message);if(state){$("lastSeen").textContent="Dashboard refresh failed; displayed values may be stale.";$("flags").textContent="Connection unavailable. Do not make care decisions from cached readings.";$("assessmentTag").textContent="Unavailable"}}}finally{busy=false}
+ try{const data=await api("/api/dashboard");if(g!==generation)return;state=data;showError("");render()}catch(e){if(g===generation){setStatus("Connection error","stale");resetReaction("Connection unavailable");showError(e.message);if(state){$("lastSeen").textContent="Dashboard refresh failed; displayed values may be stale.";$("flags").textContent="Connection unavailable. Do not make care decisions from cached readings.";$("assessmentTag").textContent="Unavailable"}}}finally{busy=false}
 }
 $("loginForm").onsubmit=async e=>{e.preventDefault();if(busy)return;token=$("token").value.trim();if(!token)return;const g=++generation;$("connect").disabled=true;busy=true;try{state=await api("/api/dashboard");if(g!==generation)return;showError("");$("login").hidden=true;$("panel").hidden=false;$("logout").hidden=false;$("token").value="";render();clearInterval(timer);timer=setInterval(refresh,10000)}catch(e){token="";setStatus("Signed out");showError(e.message)}finally{busy=false;$("connect").disabled=false}};
-$("logout").onclick=()=>{generation++;clearInterval(timer);token="";state=null;session=[];editing=false;sessionSpecimen="";$("panel").hidden=true;$("login").hidden=false;$("logout").hidden=true;showError("");setStatus("Signed out")};
+$("logout").onclick=()=>{disableReactionSound();resetReaction();generation++;clearInterval(timer);token="";state=null;session=[];editing=false;sessionSpecimen="";$("panel").hidden=true;$("login").hidden=false;$("logout").hidden=true;showError("");setStatus("Signed out")};
 $("configForm").oninput=()=>{editing=true;$("configMessage").textContent="Unsaved changes"};
 $("plant").onchange=()=>{const p=state.profiles[$("plant").value];if(p){$("low").value=p.low;$("high").value=p.high;$("calibrated").checked=false;if($("plant").value!==state.config.plant)$("specimen").value=$("plant").value+"-1";preview()}};
 for(const k of ["dry","wet","specimen"]){$(k).addEventListener("input",()=>{$("calibrated").checked=false})}
