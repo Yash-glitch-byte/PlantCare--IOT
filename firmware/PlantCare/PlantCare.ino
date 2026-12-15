@@ -29,12 +29,18 @@ void sample();
 void show();
 #if CLOUD_ENABLED
 void syncCloud();
+void wifiEvent(WiFiEvent_t event, WiFiEventInfo_t info);
 #endif
 
 unsigned long lastSample=0;
 bool firstSample=true;
 #if CLOUD_ENABLED
 unsigned long lastCloud=0;
+void wifiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
+ if(event==ARDUINO_EVENT_WIFI_STA_DISCONNECTED) Serial.printf("Wi-Fi disconnected; reason=%u\n", (unsigned)info.wifi_sta_disconnected.reason);
+ if(event==ARDUINO_EVENT_WIFI_STA_CONNECTED) Serial.println("Wi-Fi associated with hotspot");
+ if(event==ARDUINO_EVENT_WIFI_STA_GOT_IP) Serial.println("Wi-Fi received IP address");
+}
 #endif
 
 bool present(byte addr){Wire.beginTransmission(addr);return Wire.endTransmission()==0;}
@@ -44,7 +50,22 @@ void setup(){
  bmpOK=bmp.begin(0x76)||bmp.begin(0x77); byte la=present(0x23)?0x23:0x5C; lightOK=present(la)&&lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE,la,&Wire);
  Serial.printf("OLED: %s | BMP280: %s | BH1750: %s\n",oledOK?"OK":"NOT FOUND",bmpOK?"OK":"NOT FOUND",lightOK?"OK":"NOT FOUND");
 #if CLOUD_ENABLED
- WiFi.mode(WIFI_STA);WiFi.setAutoReconnect(true);WiFi.begin(WIFI_SSID,WIFI_PASSWORD);configTime(0,0,"pool.ntp.org","time.nist.gov");
+ WiFi.mode(WIFI_STA);
+ WiFi.onEvent(wifiEvent);
+ WiFi.setAutoReconnect(true);
+ Serial.println("Wi-Fi: scanning for configured network...");
+ int networks=WiFi.scanNetworks(false,true);
+ bool found=false;
+ for(int i=0;i<networks;i++){
+  if(WiFi.SSID(i)==WIFI_SSID){
+   found=true;
+   Serial.printf("Target network found: channel=%d RSSI=%d dBm security=%d\n", (int)WiFi.channel(i),(int)WiFi.RSSI(i),(int)WiFi.encryptionType(i));
+  }
+ }
+ Serial.printf("Wi-Fi scan: %d networks; target %s\n",networks,found?"FOUND":"NOT FOUND");
+ WiFi.scanDelete();
+ WiFi.begin(WIFI_SSID,WIFI_PASSWORD);
+ configTime(0,0,"pool.ntp.org","time.nist.gov");
 #endif
  delay(200);
 }
@@ -63,7 +84,7 @@ void show(){
 }
 #if CLOUD_ENABLED
 void syncCloud(){
- if(WiFi.status()!=WL_CONNECTED){Serial.println("Cloud: Wi-Fi connecting");return;}
+ if(WiFi.status()!=WL_CONNECTED){Serial.printf("Cloud: Wi-Fi connecting; status=%d\n",(int)WiFi.status());return;}
  if(time(nullptr)<1700000000){Serial.println("Cloud: waiting for network time");return;}
  WiFiClientSecure tls;tls.setCACert(SERVER_ROOT_CA);HTTPClient http;http.setConnectTimeout(5000);http.setTimeout(12000);
  if(!http.begin(tls,String(API_BASE)+"/api/config"))return;http.addHeader("X-Device-Token",DEVICE_TOKEN);int code=http.GET();String body=code==200?http.getString():"";http.end();if(code!=200){Serial.printf("Cloud config HTTP: %d\n",code);return;}
