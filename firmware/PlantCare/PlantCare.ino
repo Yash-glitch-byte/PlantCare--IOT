@@ -53,7 +53,25 @@ void readUSBConfig(){
 #endif
 }
 #if CLOUD_ENABLED
-unsigned long lastCloud=0;
+unsigned long lastCloud=0,lastWiFiAttempt=0;
+String normalizedSSID(String name){name.trim();name.replace(" ","");name.toLowerCase();return name;}
+void connectConfiguredWiFi(){
+ lastWiFiAttempt=millis();
+ Serial.println("Wi-Fi: scanning using working diagnostic method");
+ int n=WiFi.scanNetworks();
+ String exact="",candidate="";bool ambiguous=false;
+ String target=normalizedSSID(String(WIFI_SSID));
+ for(int i=0;i<n;i++){
+  String name=WiFi.SSID(i);
+  if(name==WIFI_SSID)exact=name;
+  if(normalizedSSID(name)==target){if(candidate.length()&&candidate!=name)ambiguous=true;else candidate=name;}
+ }
+ WiFi.scanDelete();
+ String actual=exact.length()?exact:(!ambiguous?candidate:String(""));
+ if(!actual.length()){Serial.printf("Wi-Fi: target unavailable or ambiguous (scan=%d); will retry\n",n);return;}
+ Serial.printf("Wi-Fi: selected [%s]; connecting\n",actual.c_str());
+ WiFi.begin(actual.c_str(),WIFI_PASSWORD);
+}
 void wifiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
  if(event==ARDUINO_EVENT_WIFI_STA_DISCONNECTED) Serial.printf("Wi-Fi disconnected; reason=%u\n", (unsigned)info.wifi_sta_disconnected.reason);
  if(event==ARDUINO_EVENT_WIFI_STA_CONNECTED) Serial.println("Wi-Fi associated with hotspot");
@@ -63,29 +81,23 @@ void wifiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
 
 bool present(byte addr){Wire.beginTransmission(addr);return Wire.endTransmission()==0;}
 void setup(){
- Serial.begin(115200); Serial.println("PlantCare basic calibration + USB config v2"); analogReadResolution(12); pinMode(34,INPUT); Wire.begin(21,22); Wire.setClock(100000);
+ Serial.begin(115200);
+#if CLOUD_ENABLED
+ Serial.println("PlantCare Wi-Fi v3 - diagnostic connection method");
+#else
+ Serial.println("PlantCare basic calibration + USB config v2");
+#endif
+  analogReadResolution(12); pinMode(34,INPUT); Wire.begin(21,22); Wire.setClock(100000);
  byte oa=present(0x3C)?0x3C:0x3D; oledOK=present(oa)&&display.begin(SSD1306_SWITCHCAPVCC,oa,true,false);
  bmpOK=bmp.begin(0x76)||bmp.begin(0x77); byte la=present(0x23)?0x23:0x5C; lightOK=present(la)&&lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE,la,&Wire);
  Serial.printf("OLED: %s | BMP280: %s | BH1750: %s\n",oledOK?"OK":"NOT FOUND",bmpOK?"OK":"NOT FOUND",lightOK?"OK":"NOT FOUND");
 #if CLOUD_ENABLED
  WiFi.mode(WIFI_STA);
  WiFi.onEvent(wifiEvent);
- WiFi.setAutoReconnect(true);
- Serial.println("Wi-Fi: scanning for configured network...");
- int networks=WiFi.scanNetworks(false,true);
- bool found=false;
- Serial.printf("Configured SSID: [%s], bytes=%u\n", WIFI_SSID,(unsigned)strlen(WIFI_SSID));
- for(int i=0;i<networks;i++){
-  String scanned=WiFi.SSID(i);
-  Serial.printf("Network %d: [%s] bytes=%u channel=%d RSSI=%d dBm security=%d\n", i+1,scanned.c_str(),(unsigned)scanned.length(),(int)WiFi.channel(i),(int)WiFi.RSSI(i),(int)WiFi.encryptionType(i));
-  if(scanned==WIFI_SSID){
-   found=true;
-   Serial.printf("Target network found: channel=%d RSSI=%d dBm security=%d\n", (int)WiFi.channel(i),(int)WiFi.RSSI(i),(int)WiFi.encryptionType(i));
-  }
- }
- Serial.printf("Wi-Fi scan: %d networks; target %s\n",networks,found?"FOUND":"NOT FOUND");
- WiFi.scanDelete();
- WiFi.begin(WIFI_SSID,WIFI_PASSWORD);
+ WiFi.setAutoReconnect(false);
+ WiFi.disconnect();
+ delay(1000);
+ connectConfiguredWiFi();
  configTime(0,0,"pool.ntp.org","time.nist.gov");
 #endif
  delay(200);
@@ -105,7 +117,7 @@ void show(){
 }
 #if CLOUD_ENABLED
 void syncCloud(){
- if(WiFi.status()!=WL_CONNECTED){Serial.printf("Cloud: Wi-Fi connecting; status=%d\n",(int)WiFi.status());return;}
+ if(WiFi.status()!=WL_CONNECTED){Serial.printf("Cloud: Wi-Fi connecting; status=%d\n",(int)WiFi.status());if(millis()-lastWiFiAttempt>=30000){WiFi.disconnect();delay(1000);connectConfiguredWiFi();}return;}
  if(time(nullptr)<1700000000){Serial.println("Cloud: waiting for network time");return;}
  WiFiClientSecure tls;tls.setCACert(SERVER_ROOT_CA);HTTPClient http;http.setConnectTimeout(5000);http.setTimeout(12000);
  if(!http.begin(tls,String(API_BASE)+"/api/config"))return;http.addHeader("X-Device-Token",DEVICE_TOKEN);int code=http.GET();String body=code==200?http.getString():"";http.end();if(code!=200){Serial.printf("Cloud config HTTP: %d\n",code);return;}
