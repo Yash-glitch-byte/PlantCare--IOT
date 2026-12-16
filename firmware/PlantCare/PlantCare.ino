@@ -59,10 +59,12 @@ void connectConfiguredWiFi(){
  lastWiFiAttempt=millis();
  Serial.println("Wi-Fi: scanning using working diagnostic method");
  int n=WiFi.scanNetworks();
+ Serial.printf("Configured SSID: [%s], length=%u\n",WIFI_SSID,(unsigned)strlen(WIFI_SSID));
  String exact="",candidate="";bool ambiguous=false;
  String target=normalizedSSID(String(WIFI_SSID));
  for(int i=0;i<n;i++){
   String name=WiFi.SSID(i);
+  Serial.printf("Network %d: [%s], length=%u, channel=%d\n",i+1,name.c_str(),(unsigned)name.length(),(int)WiFi.channel(i));
   if(name==WIFI_SSID)exact=name;
   if(normalizedSSID(name)==target){if(candidate.length()&&candidate!=name)ambiguous=true;else candidate=name;}
  }
@@ -83,14 +85,11 @@ bool present(byte addr){Wire.beginTransmission(addr);return Wire.endTransmission
 void setup(){
  Serial.begin(115200);
 #if CLOUD_ENABLED
- Serial.println("PlantCare Wi-Fi v3 - diagnostic connection method");
+ Serial.println("PlantCare Wi-Fi v4 - connection before sensors");
 #else
  Serial.println("PlantCare basic calibration + USB config v2");
 #endif
-  analogReadResolution(12); pinMode(34,INPUT); Wire.begin(21,22); Wire.setClock(100000);
- byte oa=present(0x3C)?0x3C:0x3D; oledOK=present(oa)&&display.begin(SSD1306_SWITCHCAPVCC,oa,true,false);
- bmpOK=bmp.begin(0x76)||bmp.begin(0x77); byte la=present(0x23)?0x23:0x5C; lightOK=present(la)&&lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE,la,&Wire);
- Serial.printf("OLED: %s | BMP280: %s | BH1750: %s\n",oledOK?"OK":"NOT FOUND",bmpOK?"OK":"NOT FOUND",lightOK?"OK":"NOT FOUND");
+ delay(1500);
 #if CLOUD_ENABLED
  WiFi.mode(WIFI_STA);
  WiFi.onEvent(wifiEvent);
@@ -98,8 +97,15 @@ void setup(){
  WiFi.disconnect();
  delay(1000);
  connectConfiguredWiFi();
+ unsigned long started=millis();
+ while(WiFi.status()!=WL_CONNECTED && millis()-started<30000){delay(500);}
+ Serial.printf("Wi-Fi initial connection status: %d\n",(int)WiFi.status());
  configTime(0,0,"pool.ntp.org","time.nist.gov");
 #endif
+  analogReadResolution(12); pinMode(34,INPUT); Wire.begin(21,22); Wire.setClock(100000);
+ byte oa=present(0x3C)?0x3C:0x3D; oledOK=present(oa)&&display.begin(SSD1306_SWITCHCAPVCC,oa,true,false);
+ bmpOK=bmp.begin(0x76)||bmp.begin(0x77); byte la=present(0x23)?0x23:0x5C; lightOK=present(la)&&lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE,la,&Wire);
+ Serial.printf("OLED: %s | BMP280: %s | BH1750: %s\n",oledOK?"OK":"NOT FOUND",bmpOK?"OK":"NOT FOUND",lightOK?"OK":"NOT FOUND");
  delay(200);
 }
 void sample(){
