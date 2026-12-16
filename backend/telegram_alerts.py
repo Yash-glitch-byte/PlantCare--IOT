@@ -5,6 +5,7 @@ import re
 import urllib.request
 import ssl
 import logging
+from datetime import datetime, timezone, timedelta
 
 LOG = logging.getLogger("plantcare.telegram")
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
@@ -12,6 +13,9 @@ CHAT = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 ENABLED = bool(re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", TOKEN) and re.fullmatch(r"-?[0-9]+", CHAT))
 COOLDOWN = 1800
 REPEAT = 21600
+STATUS_INTERVAL = 10800  # three hours
+LIGHT_INTERVAL = 3600   # one hour between repeated low-light notices
+IST = timezone(timedelta(hours=5, minutes=30))
 
 def alert_condition(cfg, reading):
     if any(reading.get(k) is None for k in ("temperature", "pressure", "lux")):
@@ -24,8 +28,9 @@ def alert_condition(cfg, reading):
         return "Low relative moisture"
     if reading["moisture"] > cfg.high:
         return "High relative moisture"
-    # Darkness can be normal at night; do not send nighttime alarms.
-    return None
+    if reading['lux'] < 100:
+        return 'Low light now'
+    return 'Plant is happy'
 
 def advance_alert(old, key, condition, now):
     """Two fresh, consecutive observations; persistent rate limiting."""
@@ -36,12 +41,25 @@ def advance_alert(old, key, condition, now):
         return old, False
     count = old.get("count", 0) + 1 if old.get("candidate") == condition else 1
     old.update(candidate=condition, count=min(count, 2), seen=now)
-    due = (condition is not None and count >= 2
-           and now - old.get("attempt", 0) >= COOLDOWN
-           and (old.get("sent_key") != key or old.get("sent_condition") != condition
-                or now - old.get("attempt", 0) >= REPEAT))
-    if due:
-        old.update(attempt=now, sent_key=key, sent_condition=condition)
+    # Keep routine updates separate from actionable alerts: a happy report
+    # must never consume the moisture/temperature alert cooldown.
+    routine = condition in ("Plant is happy", "Low light now")
+    if routine:
+        interval = STATUS_INTERVAL if condition == "Plant is happy" else LIGHT_INTERVAL
+        # Recovery or a new mood gets a report after confirmation; limit
+        # rapid toggles to one routine message per five minutes.
+        changed = old.get("routine_key") != key or old.get("routine_condition") != condition or old.get("reported_mood") != condition
+        due = count >= 2 and (now - old.get("routine_attempt", 0) >= interval
+                             or (changed and now - old.get("routine_attempt", 0) >= 300))
+        if due:
+            old.update(routine_attempt=now, routine_key=key, routine_condition=condition, reported_mood=condition)
+    else:
+        due = (condition is not None and count >= 2
+               and now - old.get("attempt", 0) >= COOLDOWN
+               and (old.get("sent_key") != key or old.get("sent_condition") != condition
+                    or now - old.get("attempt", 0) >= REPEAT))
+        if due:
+            old.update(attempt=now, sent_key=key, sent_condition=condition, reported_mood=condition)
     return old, due
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -68,8 +86,18 @@ def send_message(text):
         return False
 
 def alert_text(cfg, reading, condition):
-    return ("PlantCare — " + cfg.specimen + "\n" + condition
+    mood = {"Plant is happy": "😊 Plant is happy", "Low light now": "😴 Low light now"}.get(condition, "⚠️ " + condition)
+    if condition == "Plant is happy":
+        advice = "All monitored readings are within configured limits. Routine update; not a direct measure of plant health."
+    elif condition == "Low light now":
+        advice = "Low light detected. Darkness at night is normal."
+    else:
+        advice = "Check the plant and sensor before taking action. Experimental thresholds; not a watering prescription."
+    stamp = datetime.fromtimestamp(reading["timestamp"], IST).strftime("%d %b %Y, %I:%M %p IST")
+    return ("🌱 PlantCare — " + cfg.specimen + "\n" + mood
             + "\nRelative moisture index: " + str(reading["moisture"]) + "%"
             + "\nTemperature: " + str(reading["temperature"]) + " C"
-            + "\nCheck the plant and sensor before taking action. Experimental thresholds; not a watering prescription."
+            + "\nLight: " + str(reading["lux"]) + " lux"
+            + "\nPressure: " + str(reading["pressure"]) + " hPa"
+            + "\n" + stamp + "\n" + advice
             + "\nhttps://plantcare-iot.onrender.com/")
